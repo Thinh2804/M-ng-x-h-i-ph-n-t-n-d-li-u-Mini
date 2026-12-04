@@ -1,10 +1,10 @@
-# PC4 - Khởi động bản sao thứ 3 của rs1 và rs2 (chạy trước scripts\init_cluster.ps1)
+# PC4 - Shard rs3 vung NAM ban chinh (27018) + ban sao rs2 vung TRUNG (27022). Chay truoc khi khoi tao cum.
+# Nen dung deploy\setup\setup_pc4.ps1 (tu lam ca chuoi: firewall, node, mongos, Neo4j, API, web).
 $ErrorActionPreference = "Stop"
-
-New-Item -ItemType Directory -Force -Path C:\data\rs1-secondary, C:\data\rs2-secondary, C:\data\log | Out-Null
-
-Write-Host "==> Khoi dong ban sao rs1 (cong 27038) chay nen..."
-Start-Process mongod -ArgumentList "--config", "`"$PSScriptRoot\rs1-secondary.cfg`""
-
-Write-Host "==> Khoi dong ban sao rs2 (cong 27039) chay nen..."
-Start-Process mongod -ArgumentList "--config", "`"$PSScriptRoot\rs2-secondary.cfg`""
+$mongod = (Get-ChildItem "C:\Program Files\MongoDB\Server" -Directory | Sort-Object Name | Select-Object -Last 1).FullName + "\bin\mongod.exe"
+New-Item -ItemType Directory -Force -Path C:\data\shard3, C:\data\shard2-secondary, C:\data\log | Out-Null
+foreach ($cfg in "shard2-secondary", "shard3") {
+    Write-Host "==> Khoi dong $cfg ..."
+    Start-Process $mongod -WindowStyle Minimized -ArgumentList "--config", "`"$PSScriptRoot\$cfg.cfg`""
+}
+Write-Host "==> Xong. Giu nguyen cac cua so mongod dang thu nho."

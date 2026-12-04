@@ -81,7 +81,9 @@ def suggest_friends(user_id: str, limit: int = 10) -> dict:
             p = profiles.get(c["user_id"], {})
             c["username"] = p.get("username", "?")
             c["full_name"] = p.get("full_name", "")
-            c["post_count"] = dbx.db.posts.count_documents({"author_id": c["user_id"]})
+            c["region"] = p.get("region")
+            q = {"region": p["region"], "author_id": c["user_id"]} if p.get("region") else {"author_id": c["user_id"]}
+            c["post_count"] = dbx.db.posts.count_documents(q)  # có region → chỉ chạm 1 shard
     except PyMongoError:
         pass
     return {"degraded": False, "suggestions": cands}

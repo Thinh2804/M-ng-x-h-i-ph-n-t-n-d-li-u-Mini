@@ -38,6 +38,11 @@ function suggestionReason(array $p): string {
     if (!empty($p['common_topics'])) $parts[] = $label . implode(', ', array_slice($p['common_topics'], 0, 2));
     return $parts ? implode(' · ', $parts) : 'Có thể bạn quen';
 }
+// Vùng = điều kiện phân mảnh: mỗi vùng nằm trên 1 shard (xem backend-python/app/regions.py)
+const REGIONS = ['BAC' => ['Miền Bắc', 'rs1', 'PC2'], 'TRUNG' => ['Miền Trung', 'rs2', 'PC3'], 'NAM' => ['Miền Nam', 'rs3', 'PC4']];
+function regionLabel(?string $code): string { return REGIONS[$code ?? ''][0] ?? 'Chưa rõ vùng'; }
+function regionShard(?string $code): string { $r = REGIONS[$code ?? ''] ?? null; return $r ? "shard {$r[1]} · bản chính trên {$r[2]}" : ''; }
+function regionQuery(?string $code): string { return $code ? '?region=' . rawurlencode($code) : ''; }
 function initial(string $name): string { return mb_strtoupper(mb_substr($name, 0, 1)); }
 // Hiển thị thời gian ISO của API (UTC) theo giờ Việt Nam
 function fmtTime(mixed $iso): string {

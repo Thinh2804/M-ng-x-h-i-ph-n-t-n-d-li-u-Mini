@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pymongo.errors import PyMongoError
 from neo4j.exceptions import Neo4jError, ServiceUnavailable
 
-from .. import database as dbx
+from .. import database as dbx, regions
 from ..services import sync
 
 
@@ -48,20 +48,25 @@ def _outbox_pending() -> int:
 
 @router.get("/shard-distribution")
 def shard_distribution():
-    """Số document của mỗi collection trên từng shard - minh họa phân mảnh."""
+    """Số document của mỗi collection trên từng shard và theo vùng - minh họa phân mảnh theo vị trí."""
     out = {}
     for coll in ("posts", "comments", "users"):
         try:
             stats = dbx.db.command("collStats", coll)
+            by_region = {r["_id"] or "?": r["n"] for r in dbx.db[coll].aggregate(
+                [{"$group": {"_id": "$region", "n": {"$sum": 1}}}])}
             out[coll] = {
                 "total": stats.get("count", 0),
                 "per_shard": {
                     shard: s.get("count", 0)
                     for shard, s in stats.get("shards", {}).items()
                 },
+                "per_region": by_region,
             }
         except PyMongoError as e:
             out[coll] = {"error": str(e)}
+    out["zones"] = {code: {"name": name, "shard": regions.REGION_SHARD[code]}
+                    for code, name in regions.REGIONS.items()}
     return out
 
 
@@ -114,7 +119,7 @@ def benchmark(runs: int = 20):
     sample = dbx.db.posts.find_one()
     if not sample:
         return {"error": "Chưa có dữ liệu - chạy scripts/seed_data.py trước"}
-    author = sample["author_id"]
+    author, region = sample["author_id"], sample.get("region")
 
     def measure(fn):
         times = []
@@ -130,13 +135,16 @@ def benchmark(runs: int = 20):
 
     return {
         "runs": runs,
-        "targeted_query (1 shard, theo shard key)": measure(
+        "targeted_query (1 shard, có region + author_id)": measure(
+            lambda: list(dbx.db.posts.find({"region": region, "author_id": author}).limit(20))
+        ),
+        "no_region (thiếu tiền tố region → mọi shard)": measure(
             lambda: list(dbx.db.posts.find({"author_id": author}).limit(20))
         ),
         "scatter_gather (mọi shard, regex)": measure(
             lambda: list(dbx.db.posts.find({"content": {"$regex": "a"}}).limit(20))
         ),
         "secondary_read (đọc từ secondary chéo máy)": measure(
-            lambda: list(dbx.db_secondary.posts.find({"author_id": author}).limit(20))
+            lambda: list(dbx.db_secondary.posts.find({"region": region, "author_id": author}).limit(20))
         ),
     }

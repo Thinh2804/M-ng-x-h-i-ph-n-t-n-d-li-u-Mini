@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend-python"))
 
 from app import database as dbx  # noqa: E402
+from app.regions import DEFAULT_REGION, REGIONS  # noqa: E402
 from app.routers.users import hash_password  # noqa: E402
 from app.services import interests  # noqa: E402
 
@@ -51,45 +52,48 @@ def main():
         dbx.db.users.insert_one({
             "_id": admin_id, "username": "admin", "full_name": "Quản trị viên",
             "avatar_url": "", "password_hash": hash_password("admin123"),
-            "role": "admin", "friend_count": 0, "created_at": now,
+            "role": "admin", "region": DEFAULT_REGION, "friend_count": 0, "created_at": now,
         })
         with dbx.neo4j_driver.session() as s:
-            s.run("MERGE (u:User {id:$id}) SET u.username='admin', u.full_name='Quản trị viên'",
-                  id=admin_id)
+            s.run("MERGE (u:User {id:$id}) SET u.username='admin', u.full_name='Quản trị viên', u.region=$r",
+                  id=admin_id, r=DEFAULT_REGION)
         print("  ✔ admin / admin123 (role=admin)")
 
     # 1. Users - ghi cả Mongo lẫn Neo4j (mật khẩu chung: 123456)
-    user_ids = []
+    user_ids, user_region = [], {}
     pw_hash = hash_password(DEFAULT_PASSWORD)
+    codes = list(REGIONS)
     for i in range(N_USERS):
         uid = str(uuid.uuid4())
         username = f"user{i:03d}"
         full_name = f"{random.choice(LAST)} {random.choice(FIRST)}"
+        region = codes[i % len(codes)]  # chia đều 3 vùng: user000 Bắc, user001 Trung, user002 Nam...
         dbx.db.users.insert_one({
             "_id": uid, "username": username, "full_name": full_name,
             "avatar_url": "", "password_hash": pw_hash,
-            "role": "user", "friend_count": 0, "created_at": now,
+            "role": "user", "region": region, "friend_count": 0, "created_at": now,
         })
         with dbx.neo4j_driver.session() as s:
-            s.run("MERGE (u:User {id:$id}) SET u.username=$un, u.full_name=$fn",
-                  id=uid, un=username, fn=full_name)
+            s.run("MERGE (u:User {id:$id}) SET u.username=$un, u.full_name=$fn, u.region=$r",
+                  id=uid, un=username, fn=full_name, r=region)
         user_ids.append(uid)
-    print(f"  ✔ {N_USERS} users (MongoDB + Neo4j)")
+        user_region[uid] = region
+    print(f"  ✔ {N_USERS} users (MongoDB + Neo4j), chia đều {', '.join(codes)}")
 
-    # 2. Posts + comments - phân tán trên 2 shard theo hash(author_id)
+    # 2. Posts + comments - phân mảnh theo vùng: bài theo vùng tác giả, bình luận theo vùng bài
     posts, comments = [], []
     for uid in user_ids:
         for _ in range(POSTS_PER_USER):
             pid = str(uuid.uuid4())
             posts.append({
-                "_id": pid, "author_id": uid,
+                "_id": pid, "author_id": uid, "region": user_region[uid],
                 "content": f"Hôm nay mình {random.choice(TOPICS)}, mọi người thấy sao?",
                 "image_urls": [], "likes": random.randint(0, 50),
                 "created_at": now - timedelta(minutes=random.randint(0, 60 * 24 * 30)),
             })
             for _ in range(random.randint(0, 3)):
                 comments.append({
-                    "_id": str(uuid.uuid4()), "post_id": pid,
+                    "_id": str(uuid.uuid4()), "post_id": pid, "region": user_region[uid],
                     "author_id": random.choice(user_ids),
                     "content": random.choice(["Hay quá!", "Tuyệt vời 👍", "Cho mình theo với", "Đồng ý luôn"]),
                     "created_at": now,
@@ -97,7 +101,7 @@ def main():
     dbx.db.posts.insert_many(posts)
     if comments:
         dbx.db.comments.insert_many(comments)
-    print(f"  ✔ {len(posts)} posts, {len(comments)} comments (sharded)")
+    print(f"  ✔ {len(posts)} posts, {len(comments)} comments (phân mảnh theo vùng)")
 
     # 3. Friendships - đồ thị ngẫu nhiên có cụm (để demo cộng đồng/gợi ý)
     edges = 0

@@ -17,7 +17,7 @@ if ($post) {
 $dir = userDirectory();
 $author = $post ? ($dir[$post['author_id']] ?? []) : [];
 $authorName = ($author['full_name'] ?? '') ?: ($author['username'] ?? 'Thành viên');
-$c = $post ? api('GET', apiPath('post_comments', ['post_id' => $pid])) : ['ok' => false];
+$c = $post ? api('GET', apiPath('post_comments', ['post_id' => $pid]) . regionQuery($post['region'] ?? null)) : ['ok' => false];
 $comments = $c['ok'] && is_array($c['data']) ? $c['data'] : [];
 
 renderHeader('Bài viết', 'feed');

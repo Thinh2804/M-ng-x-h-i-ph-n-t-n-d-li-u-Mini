@@ -2,3 +2,4 @@
 .local-4pc/
 .venv/
 __pycache__/
+dist/

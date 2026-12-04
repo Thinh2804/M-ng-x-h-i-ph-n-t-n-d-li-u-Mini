@@ -7,7 +7,7 @@ $uid = (string)($_GET['user_id'] ?? currentUserId());
 $isMe = $uid === currentUserId();
 $r = api('GET', apiPath('profile', ['user_id' => $uid]));
 $p = $r['ok'] && is_array($r['data']) ? $r['data'] : ($isMe ? currentUser() : []);
-// Bài viết theo author_id = shard key → truy vấn targeted, chỉ chạm 1 shard
+// Bài viết theo {region, author_id} = khóa shard → API tự thêm region của tác giả, chỉ chạm 1 shard
 $pr = api('GET', apiPath('user_posts', ['user_id' => $uid]));
 $posts = $pr['ok'] && is_array($pr['data']) ? $pr['data'] : [];
 $name = ($p['full_name'] ?? '') ?: ($p['username'] ?? 'Thành viên');
@@ -23,7 +23,7 @@ renderHeader('Trang cá nhân', 'profile');
   <div class="cover-decoration"></div>
   <div class="profile-main">
     <span class="avatar avatar-xl"><?= e(initial($name)) ?></span>
-    <div class="profile-identity"><h2><?= e($name) ?></h2><p>@<?= e($p['username'] ?? 'member') ?><?= ($p['role'] ?? '') === 'admin' ? ' · quản trị viên' : '' ?></p></div>
+    <div class="profile-identity"><h2><?= e($name) ?></h2><p>@<?= e($p['username'] ?? 'member') ?><?= ($p['role'] ?? '') === 'admin' ? ' · quản trị viên' : '' ?></p><?php if (!empty($p['region'])): ?><p class="muted" title="Dữ liệu của thành viên nằm trên shard này"><?= e(regionLabel($p['region'])) ?> · <?= e(regionShard($p['region'])) ?></p><?php endif; ?></div>
     <div class="profile-stats">
       <div><strong><?= count($posts) ?></strong><span>Bài viết</span></div>
       <div><strong><?= e($p['friend_count'] ?? 0) ?></strong><span>Bạn bè</span></div>

@@ -1,6 +1,7 @@
 """Thí nghiệm mất nút trên cụm giả lập (deploy/local-4pc), gọi qua API thật.
 
-Cần cụm + API đang chạy. Dữ liệu thử được tự xóa khi kết thúc.
+Cụm phân mảnh theo vùng: rs1 BAC (PC2 chính, PC3 sao), rs2 TRUNG (PC3, PC4), rs3 NAM (PC4, PC2), arbiter trên PC1.
+Cần cụm + watchdog (cluster.ps1 start tự bật) + API đang chạy. Dữ liệu thử được tự xóa khi kết thúc.
 Chạy: python benchmark/fault_test.py
 """
 import json
@@ -23,17 +24,18 @@ from app import database as dbx  # noqa: E402
 API = "http://127.0.0.1:8000"
 CLUSTER = str(ROOT / "deploy" / "local-4pc" / "cluster.ps1")
 REPLICA_SETS = {
-    "rs1": "127.0.1.2:27018,127.0.1.3:27028,127.0.1.4:27038",
-    "rs2": "127.0.1.3:27018,127.0.1.2:27029,127.0.1.4:27039",
+    "rs1": "127.0.1.2:27018,127.0.1.3:27021",
+    "rs2": "127.0.1.3:27018,127.0.1.4:27022",
+    "rs3": "127.0.1.4:27018,127.0.1.2:27023",
     "cfgrs": "127.0.1.1:27019,127.0.1.2:27019,127.0.1.3:27019",
 }
 SCENARIOS = [
-    ("Mất secondary rs1 (PC3)", ["pc3-rs1sec"]),
-    ("Mất primary rs1 (PC2)", ["pc2-rs1"]),
-    ("Mất cả PC2", ["pc2-rs1", "pc2-rs2sec", "pc2-cfg"]),
+    ("Mất bản sao rs1 BAC (PC3)", ["pc3-rs1sec"]),
+    ("Mất bản chính rs1 BAC (PC2)", ["pc2-rs1"]),
+    ("Mất cả PC2", ["pc2-rs1", "pc2-rs3sec", "pc2-cfg"]),
     ("Mất cả PC3", ["pc3-rs2", "pc3-rs1sec", "pc3-cfg"]),
-    ("Mất cả PC1 (config primary)", ["pc1-cfg"]),
-    ("Mất 2/3 nút rs1 (quá khả năng chịu lỗi)", ["pc2-rs1", "pc3-rs1sec"]),
+    ("Mất cả PC1 (config primary + 3 arbiter)", ["pc1-cfg", "pc1-rs1arb", "pc1-rs2arb", "pc1-rs3arb"]),
+    ("Mất cả 2 node dữ liệu rs1 (quá khả năng chịu lỗi)", ["pc2-rs1", "pc3-rs1sec"]),
 ]
 MARK = "FAULT-TEST"
 acked_posts = []
@@ -100,8 +102,11 @@ def wait_recovered(timeout=120):
         try:
             ok = True
             for rs in REPLICA_SETS:
-                states = [m["stateStr"] for m in rs_client(rs).admin.command("replSetGetStatus")["members"]]
-                ok = ok and sorted(states) == ["PRIMARY", "SECONDARY", "SECONDARY"]
+                c = rs_client(rs)
+                states = sorted(m["stateStr"] for m in c.admin.command("replSetGetStatus")["members"])
+                want = ["PRIMARY", "SECONDARY", "SECONDARY"] if rs == "cfgrs" else ["ARBITER", "PRIMARY", "SECONDARY"]
+                votes = all(m.get("votes", 1) == 1 for m in c.admin.command("replSetGetConfig")["config"]["members"])
+                ok = ok and states == want and votes  # watchdog đã trả phiếu cho node vừa sống lại
             if ok:
                 return True
         except PyMongoError:
@@ -119,15 +124,16 @@ def cleanup():
     with dbx.neo4j_driver.session() as s:
         s.run("MATCH (u:User) WHERE u.id IN $ids DETACH DELETE u", ids=users).consume()
     # Tắt đột ngột làm bộ đếm nhanh của collStats sai; validate sửa lại cho dashboard
-    for rs in ("rs1", "rs2"):
+    for rs in ("rs1", "rs2", "rs3"):
         for coll in ("users", "posts", "comments"):
             rs_client(rs).social.command("validate", coll)
     print(f"Đã xóa dữ liệu thử: {posts} bài, {len(users)} người dùng")
 
 
 def main():
-    authors = {rs: rs_client(rs).social.users.find_one({"username": re.compile("^user0")}, {"_id": 1})["_id"]
-               for rs in ("rs1", "rs2")}
+    db = dbx.mongo_client.get_database(dbx.config.DB_NAME)
+    authors = {rs: db.users.find_one({"region": region, "username": re.compile("^user0")}, {"_id": 1})["_id"]
+               for rs, region in (("rs1", "BAC"), ("rs2", "TRUNG"), ("rs3", "NAM"))}
     print("== Bình thường")
     probe(authors)
     try:
@@ -137,8 +143,8 @@ def main():
                 node("stop-node", n)
             print("  Ngay sau khi mất nút:")
             probe(authors)
-            time.sleep(15)
-            print("  Sau 15 giây:")
+            time.sleep(25)  # bầu primary mới ~10 giây + watchdog hạ phiếu node chết sau 10-15 giây
+            print("  Sau 25 giây:")
             probe(authors)
             for n in nodes:
                 node("start-node", n)

@@ -1,6 +1,8 @@
-# Giả lập 4 máy trên 1 máy: mỗi PC là 1 địa chỉ loopback riêng, cổng giữ nguyên như README.
+# Giả lập 4 máy trên 1 máy: mỗi PC là 1 địa chỉ loopback riêng, cổng giống cụm thật.
+# Phân mảnh theo vùng: rs1 = BAC, rs2 = TRUNG, rs3 = NAM; nhân bản vòng; arbiter trên PC1.
 #   powershell -ExecutionPolicy Bypass -File deploy\local-4pc\cluster.ps1 start|stop|status
 #   ... cluster.ps1 stop-node pc2-rs1      (tắt 1 nút để thử chịu lỗi)
+# Dữ liệu ở .local-4pc\zones (bản 2 shard cũ ở .local-4pc\db được giữ nguyên, không dùng nữa)
 param(
     [ValidateSet("start", "stop", "status", "stop-node", "start-node")][string]$Action = "status",
     [string]$Node
@@ -16,12 +18,15 @@ $nodes = @(
     @{ name = "pc1-cfg";    ip = "127.0.1.1"; port = 27019; args = "--configsvr --replSet cfgrs" }
     @{ name = "pc2-cfg";    ip = "127.0.1.2"; port = 27019; args = "--configsvr --replSet cfgrs" }
     @{ name = "pc3-cfg";    ip = "127.0.1.3"; port = 27019; args = "--configsvr --replSet cfgrs" }
+    @{ name = "pc1-rs1arb"; ip = "127.0.1.1"; port = 27041; args = "--shardsvr --replSet rs1" }
+    @{ name = "pc1-rs2arb"; ip = "127.0.1.1"; port = 27042; args = "--shardsvr --replSet rs2" }
+    @{ name = "pc1-rs3arb"; ip = "127.0.1.1"; port = 27043; args = "--shardsvr --replSet rs3" }
     @{ name = "pc2-rs1";    ip = "127.0.1.2"; port = 27018; args = "--shardsvr --replSet rs1" }
-    @{ name = "pc2-rs2sec"; ip = "127.0.1.2"; port = 27029; args = "--shardsvr --replSet rs2" }
+    @{ name = "pc2-rs3sec"; ip = "127.0.1.2"; port = 27023; args = "--shardsvr --replSet rs3" }
     @{ name = "pc3-rs2";    ip = "127.0.1.3"; port = 27018; args = "--shardsvr --replSet rs2" }
-    @{ name = "pc3-rs1sec"; ip = "127.0.1.3"; port = 27028; args = "--shardsvr --replSet rs1" }
-    @{ name = "pc4-rs1sec"; ip = "127.0.1.4"; port = 27038; args = "--shardsvr --replSet rs1" }
-    @{ name = "pc4-rs2sec"; ip = "127.0.1.4"; port = 27039; args = "--shardsvr --replSet rs2" }
+    @{ name = "pc3-rs1sec"; ip = "127.0.1.3"; port = 27021; args = "--shardsvr --replSet rs1" }
+    @{ name = "pc4-rs3";    ip = "127.0.1.4"; port = 27018; args = "--shardsvr --replSet rs3" }
+    @{ name = "pc4-rs2sec"; ip = "127.0.1.4"; port = 27022; args = "--shardsvr --replSet rs2" }
 )
 
 function Test-Port($ip, $port) {
@@ -31,7 +36,7 @@ function Test-Port($ip, $port) {
 
 function Start-MongodNode($n) {
     if (Test-Port $n.ip $n.port) { return }
-    $db = Join-Path $data "db\$($n.name)"
+    $db = Join-Path $data "zones\$($n.name)"
     New-Item -ItemType Directory -Force -Path $db, "$data\log" | Out-Null
     Start-Process "$mongoBin\mongod.exe" -WindowStyle Hidden -ArgumentList (
         "$($n.args) --port $($n.port) --bind_ip $($n.ip) --dbpath `"$db`" " +
@@ -59,7 +64,7 @@ function Wait-Port($ip, $port, $seconds = 60) {
 # Chỉ dừng tiến trình chạy từ .local-4pc - không đụng service MongoDB của Windows
 function Stop-Matching($pattern) {
     Get-CimInstance Win32_Process |
-        Where-Object { $_.Name -match '^(mongod|mongos|java)\.exe$' -and $_.CommandLine -and $_.CommandLine.Contains($pattern) } |
+        Where-Object { $_.Name -match '^(mongod|mongos|java|python)\.exe$' -and $_.CommandLine -and $_.CommandLine.Contains($pattern) } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 }
 
@@ -84,19 +89,25 @@ switch ($Action) {
         & $python (Join-Path $root "scripts\init_cluster_local.py") shards
         if ($LASTEXITCODE) { throw "Them shard that bai" }
 
+        Write-Host "==> PC4: bat watchdog (mat 1 node du lieu van ghi duoc) - log .local-4pc\log\watchdog.log"
+        Stop-Matching "init_cluster_local.py watch"
+        Start-Process cmd.exe -WindowStyle Hidden -ArgumentList (
+            "/c `"`"$python`" `"$root\scripts\init_cluster_local.py`" watch >> `"$data\log\watchdog.log`" 2>&1`"")
+
         Write-Host "==> PC4: khoi dong Neo4j (127.0.1.4:7687)..."
         Start-Neo4j
         Wait-Port "127.0.1.4" 7687 120
         Write-Host "==> Cum da san sang."
     }
     "stop" {
+        Stop-Matching "init_cluster_local.py watch"
         & $python (Join-Path $root "scripts\init_cluster_local.py") shutdown
         Stop-Matching ".local-4pc"
         Stop-Matching "cfgrs/127.0.1.1:27019"
         Write-Host "==> Da dung cum (service MongoDB cua Windows khong bi anh huong)."
     }
     "stop-node" {
-        if ($Node -eq "pc4-neo4j") { Stop-Matching ".local-4pc\neo4j" } else { Stop-Matching "db\$Node" }
+        if ($Node -eq "pc4-neo4j") { Stop-Matching ".local-4pc\neo4j" } else { Stop-Matching "zones\$Node" }
         Write-Host "==> Da tat nut $Node"
     }
     "start-node" {

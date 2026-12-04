@@ -24,13 +24,13 @@ def _now():
 
 def create_user_dual_write(username: str, full_name: str, avatar_url: str,
                            password_hash: str = "", role: str = "user",
-                           use_outbox: bool = True) -> dict:
-    """Ghi user vào cả 2 CSDL với đảm bảo nhất quán."""
+                           use_outbox: bool = True, region: str = "BAC") -> dict:
+    """Ghi user vào cả 2 CSDL với đảm bảo nhất quán. `region` quyết định shard chứa user."""
     user_id = str(uuid.uuid4())
     doc = {
         "_id": user_id, "username": username, "full_name": full_name,
         "avatar_url": avatar_url, "password_hash": password_hash,
-        "role": role, "friend_count": 0, "created_at": _now(),
+        "role": role, "region": region, "friend_count": 0, "created_at": _now(),
     }
     # Bước 1: MongoDB (w=majority qua URI)
     try:
@@ -47,8 +47,8 @@ def create_user_dual_write(username: str, full_name: str, avatar_url: str,
     try:
         with dbx.neo4j_driver.session() as s:
             s.run(
-                "MERGE (u:User {id: $id}) SET u.username = $username, u.full_name = $fn",
-                id=user_id, username=username, fn=full_name,
+                "MERGE (u:User {id: $id}) SET u.username = $username, u.full_name = $fn, u.region = $region",
+                id=user_id, username=username, fn=full_name, region=region,
             )
         return {"status": "ok", "user_id": user_id, "sync": "synced"}
     except (Neo4jError, ServiceUnavailable, OSError) as e:
@@ -56,7 +56,7 @@ def create_user_dual_write(username: str, full_name: str, avatar_url: str,
             # Nhất quán cuối cùng: lưu thao tác chờ retry
             dbx.db.outbox.insert_one({
                 "_id": str(uuid.uuid4()), "type": "create_user_node",
-                "payload": {"id": user_id, "username": username, "full_name": full_name},
+                "payload": {"id": user_id, "username": username, "full_name": full_name, "region": region},
                 "created_at": _now(), "retries": 0, "status": "pending",
             })
             log.warning("Neo4j down, user %s đưa vào outbox: %s", user_id, e)
@@ -100,8 +100,8 @@ def process_outbox_once() -> int:
                 p = item["payload"]
                 with dbx.neo4j_driver.session() as s:
                     s.run(
-                        "MERGE (u:User {id: $id}) SET u.username = $username, u.full_name = $fn",
-                        id=p["id"], username=p["username"], fn=p.get("full_name", ""),
+                        "MERGE (u:User {id: $id}) SET u.username = $username, u.full_name = $fn, u.region = $region",
+                        id=p["id"], username=p["username"], fn=p.get("full_name", ""), region=p.get("region"),
                     )
             elif item["type"] == "record_interest":
                 from .interests import write_interest

@@ -1,5 +1,9 @@
 # Đánh giá hoạt động hệ thống (Sản phẩm 4 – Báo cáo thực nghiệm)
 
+> **Lưu ý:** số liệu bên dưới đo trên bố trí cũ (2 shard, khóa `hashed`). Cụm hiện đã chuyển sang **phân mảnh theo vùng** (3 shard rs1 BAC / rs2 TRUNG / rs3 NAM, nhân bản vòng, arbiter trên PC1, watchdog) — xem README. Đo lại bằng `benchmark/fault_test.py` và `/admin/benchmark` sau khi dựng cụm mới.
+>
+> Kết quả kiểm thử nhanh trên bản giả lập (01/12/2026): 603 bài chia BAC 201 → rs1, TRUNG 202 → rs2, NAM 200 → rs3 (mỗi vùng nằm trọn 1 shard); PC1 giữ 0 bài, PC2/PC3/PC4 mỗi máy ~2/3; truy vấn có `region` chạm 1 shard, thiếu `region` chạm 3 shard; tắt cả PC2 → cả 3 vùng vẫn đăng ký, đăng bài, đọc, bình luận được (watchdog hạ phiếu node chết sau ~25 giây, trả phiếu khi PC2 sống lại).
+
 ## 1. Phương pháp đo
 
 - Công cụ: `benchmark/benchmark.py` (chạy trên PC4), mỗi loại truy vấn chạy 30 lần, lấy avg / median / p95.
@@ -23,7 +27,7 @@
 sh.status()                                    // chunk phân bố rs1/rs2
 db.posts.getShardDistribution()                // % documents mỗi shard
 ```
-Hoặc xem dashboard: `http://<PC4_IP>:8080/admin.php` (giao diện cũ: `http://<PC4_IP>:8081/index.php?page=admin`).
+Hoặc xem dashboard: `http://<PC4_IP>:8080/admin.php`.
 
 ## 3. Minh họa cơ chế sao chép / đồng bộ
 
