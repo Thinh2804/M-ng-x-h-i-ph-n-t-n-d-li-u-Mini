@@ -11,3 +11,5 @@ form.outbox-note{display:flex;align-items:center;justify-content:space-between;g
 /* Gợi ý kết bạn theo chủ đề + trang chi tiết bài viết */
 a.post-link{display:block}a.post-link:hover{color:#4b65d5}
 .rail-people{list-style:none;margin:12px 0;padding:0;display:flex;flex-direction:column;gap:11px}.rail-people li{display:flex;align-items:center;gap:9px}.rail-people li>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.rail-people strong{font-size:12px}.rail-people small{font-size:10px;color:#8792a6;line-height:1.4;overflow-wrap:anywhere}.rail-people button{border:0;background:#eef0ff;color:#536bd6;width:28px;height:28px;border-radius:9px;font-weight:800;cursor:pointer}.rail-people button:hover{background:#4b68e8;color:#fff}
+
+/* Chọn vùng khi đăng ký (phân mảnh theo vị trí) */.form-stack select{height:47px;border:1px solid #e6eaf1;border-radius:11px;padding:0 10px;outline:0;background:#fbfcfe;font:inherit;font-size:14px;color:var(--ink)}.form-stack select:focus{border-color:#8392ee;box-shadow:0 0 0 3px #7889ed1c}

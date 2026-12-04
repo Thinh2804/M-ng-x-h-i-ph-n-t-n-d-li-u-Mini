@@ -8,18 +8,20 @@
 
 | Máy | Dịch vụ | Cổng |
 |-----|---------|------|
-| **PC1** | Config Server (`cfgrs`, ưu tiên primary) | 27019 |
-| **PC2** | Shard 1 primary (`rs1`) + secondary rs2 + config server | 27018, 27029, 27019 |
-| **PC3** | Shard 2 primary (`rs2`) + secondary rs1 + config server | 27018, 27028, 27019 |
-| **PC4 (Master)** | `mongos` + Python API + PHP Web + Neo4j Desktop + bản sao thứ 3 của rs1, rs2 | 27017, 8000, 8080, 7687, 27038, 27039 |
+| **PC1** | Config Server (`cfgrs`, ưu tiên primary) + 3 arbiter (rs1, rs2, rs3) — không lưu dữ liệu người dùng | 27019, 27041–27043 |
+| **PC2** | rs1 = vùng BAC bản chính + rs3 = vùng NAM bản sao + config server | 27018, 27023, 27019 |
+| **PC3** | rs2 = vùng TRUNG bản chính + rs1 = vùng BAC bản sao + config server | 27018, 27021, 27019 |
+| **PC4 (Master)** | rs3 = vùng NAM bản chính + rs2 = vùng TRUNG bản sao + `mongos` + watchdog + Python API + PHP Web + Neo4j | 27018, 27022, 27017, 8000, 8080, 7474, 7687 |
 
-Luồng dữ liệu: **Trình duyệt → PHP (:8080) → Python API (:8000) → mongos (:27017) → Shard PC2/PC3** và **→ Neo4j (:7687)**.
+Phân mảnh ngang **theo vùng của người dùng** (zone sharding): `region = BAC` → rs1, `TRUNG` → rs2, `NAM` → rs3. Mỗi vùng có 2 bản dữ liệu trên 2 máy (nhân bản vòng) + 1 arbiter trên PC1, nên PC2/PC3/PC4 mỗi máy giữ 2/3 dữ liệu.
+
+Luồng dữ liệu: **Trình duyệt → PHP (:8080) → Python API (:8000) → mongos (:27017) → shard của vùng (PC2/PC3/PC4)** và **→ Neo4j (:7687)**.
 
 ---
 
 ## 2. Schema MongoDB (database `social`)
 
-### 2.1 Collection `users` — shard key: `{ _id: "hashed" }`
+### 2.1 Collection `users` — shard key: `{ region: 1, _id: 1 }`
 
 | Trường | Kiểu | Bắt buộc | Mô tả |
 |---|---|---|---|
@@ -29,26 +31,29 @@ Luồng dữ liệu: **Trình duyệt → PHP (:8080) → Python API (:8000) →
 | `full_name` | string | | Tên hiển thị |
 | `avatar_url` | string | | URL ảnh đại diện |
 | `role` | string | ✔ | `"user"` hoặc `"admin"` — dùng phân quyền API |
+| `region` | string | ✔ | **Điều kiện phân mảnh**: `BAC` / `TRUNG` / `NAM`, chọn khi đăng ký → quyết định shard chứa user |
 | `friend_count` | int | | **Cache** từ Neo4j (denormalized, cập nhật khi kết bạn) |
 | `created_at` | ISODate | ✔ | Thời điểm tạo |
 
-### 2.2 Collection `posts` — shard key: `{ author_id: "hashed" }`
+### 2.2 Collection `posts` — shard key: `{ region: 1, author_id: 1 }`
 
 | Trường | Kiểu | Bắt buộc | Mô tả |
 |---|---|---|---|
 | `_id` | string (UUID) | ✔ | Khóa chính |
-| `author_id` | string | ✔ | **Shard key** — tham chiếu `users._id`; truy vấn theo trường này là *targeted* (1 shard) |
+| `region` | string | ✔ | Vùng của tác giả (phân mảnh ngang dẫn xuất) — tiền tố shard key |
+| `author_id` | string | ✔ | Tham chiếu `users._id`; truy vấn `{region, author_id}` là *targeted* (1 shard), thiếu `region` thì hỏi cả 3 shard |
 | `content` | string (1–5000) | ✔ | Nội dung bài viết |
 | `image_urls` | array\<string\> | | Danh sách URL hình ảnh (metadata, ảnh lưu ngoài) |
 | `likes` | int | ✔ | Số lượt thích, tăng bằng `$inc` (atomic) |
 | `created_at` | ISODate | ✔ | Dùng sort bảng tin |
 
-### 2.3 Collection `comments` — shard key: `{ post_id: "hashed" }`
+### 2.3 Collection `comments` — shard key: `{ region: 1, post_id: 1 }`
 
 | Trường | Kiểu | Bắt buộc | Mô tả |
 |---|---|---|---|
 | `_id` | string (UUID) | ✔ | Khóa chính |
-| `post_id` | string | ✔ | **Shard key** — bình luận cùng bài nằm cùng shard với nhau |
+| `region` | string | ✔ | Vùng của bài viết → bình luận nằm cùng shard với bài |
+| `post_id` | string | ✔ | Bình luận cùng bài nằm cùng shard với nhau |
 | `author_id` | string | ✔ | Người bình luận |
 | `content` | string (1–2000) | ✔ | Nội dung |
 | `created_at` | ISODate | ✔ | Sort tăng dần khi hiển thị |
@@ -64,17 +69,20 @@ Luồng dữ liệu: **Trình duyệt → PHP (:8080) → Python API (:8000) →
 | `retries` | int | Số lần thử lại |
 | `created_at` / `done_at` | ISODate | Thời điểm tạo / hoàn tất |
 
-### 2.5 Lệnh tạo index + sharding (đã nằm trong `scripts/init_cluster.ps1`)
+### 2.5 Lệnh zone + sharding (đã nằm trong `scripts/init_cluster_local.py shards`)
 
 ```javascript
+sh.addShardToZone('rs1', 'BAC'); sh.addShardToZone('rs2', 'TRUNG'); sh.addShardToZone('rs3', 'NAM');
 sh.enableSharding('social');
-sh.shardCollection('social.posts',    { author_id: 'hashed' });
-sh.shardCollection('social.comments', { post_id: 'hashed' });
-sh.shardCollection('social.users',    { _id: 'hashed' });
-// Index bổ sung nên tạo (chạy 1 lần qua mongos):
-db.users.createIndex({ username: 1 }, { unique: true });
-db.posts.createIndex({ author_id: 1, created_at: -1 });
-db.comments.createIndex({ post_id: 1, created_at: 1 });
+// mỗi collection: 1 khoảng khóa cho mỗi vùng, ví dụ posts vùng BAC:
+sh.updateZoneKeyRange('social.posts', { region: 'BAC', author_id: MinKey }, { region: 'BAC', author_id: MaxKey }, 'BAC');
+sh.shardCollection('social.posts',    { region: 1, author_id: 1 });
+sh.shardCollection('social.comments', { region: 1, post_id: 1 });
+sh.shardCollection('social.users',    { region: 1, _id: 1 });
+// Index bổ sung (chạy 1 lần qua mongos):
+db.users.createIndex({ username: 1 });
+db.posts.createIndex({ region: 1, author_id: 1, created_at: -1 });
+db.comments.createIndex({ region: 1, post_id: 1, created_at: 1 });
 db.outbox.createIndex({ status: 1 });
 ```
 
@@ -184,10 +192,10 @@ mongosh --host <PC4_IP> --port 27017 scripts/create_db_users.js
 # B2. PC1: .\deploy\pc1-configsvr\start_configsvr.ps1
 #     PC2: .\deploy\pc2-shard1\start_shard1.ps1
 #     PC3: .\deploy\pc3-shard2\start_shard2.ps1
-# B3. PC4: powershell -File scripts\init_cluster.ps1   (mở mongos song song bằng start_mongos.ps1)
+# B3. PC4: powershell -ExecutionPolicy Bypass -File deploy\setup\setup_pc4.ps1 -Reset   (khởi tạo cụm, zone, watchdog, nạp dữ liệu, bật web)
 # B4. PC4: cài Neo4j Desktop theo deploy\pc4-master\NEO4J_SETUP.md
-# B5. PC4: cd backend-python; pip install -r requirements.txt
-#          .\..\deploy\pc4-master\start_backend.ps1
+# B5. PC4: python -m venv backend-python\.venv; backend-python\.venv\Scripts\pip install -r backend-python\requirements.txt
+#          (API + web do setup_pc4.ps1 ở B3 bật; chạy lại setup_pc4.ps1 không kèm -Reset để bật lại)
 # B6. PC4: python scripts\seed_data.py 30 20
 # B7. Kiểm thử: python benchmark\benchmark.py  +  Postman (mục 7)
 ```

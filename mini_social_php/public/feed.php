@@ -21,11 +21,11 @@ if ($q !== '') {
 if (!is_array($posts)) $posts = [];
 $degraded = !empty($feed['data']['degraded']);
 
-// Bình luận của từng bài (collection comments, shard theo post_id)
+// Bình luận của từng bài (collection comments, shard theo {region, post_id}): gửi kèm region → chỉ chạm 1 shard
 $comments = [];
 foreach ($posts as $post) {
     $pid = $post['_id'] ?? '';
-    $c = api('GET', apiPath('post_comments', ['post_id' => $pid]));
+    $c = api('GET', apiPath('post_comments', ['post_id' => $pid]) . regionQuery($post['region'] ?? null));
     $comments[$pid] = $c['ok'] && is_array($c['data']) ? $c['data'] : [];
 }
 $dir = $comments && array_filter($comments) ? userDirectory() : [];

@@ -1,13 +1,10 @@
-# PC2 - Khởi động Shard 1 primary + secondary của rs2 (minh họa sao chép)
+# PC2 - Config server (27019) + shard rs1 vung BAC ban chinh (27018) + ban sao rs3 vung NAM (27023).
+# Nen dung deploy\setup\setup_node.ps1 -Role PC2 (tu mo firewall, kiem tra cong).
 $ErrorActionPreference = "Stop"
-
-New-Item -ItemType Directory -Force -Path C:\data\shard1, C:\data\shard2-secondary, C:\data\configsvr, C:\data\log | Out-Null
-
-Write-Host "==> Khoi dong config server (cong 27019) chay nen..."
-Start-Process mongod -ArgumentList "--config", "`"$PSScriptRoot\configsvr.cfg`""
-
-Write-Host "==> Khoi dong secondary rs2 (cong 27029) chay nen..."
-Start-Process mongod -ArgumentList "--config", "`"$PSScriptRoot\shard2-secondary.cfg`""
-
-Write-Host "==> Khoi dong Shard 1 primary (rs1) tren cong 27018..."
-mongod --config "$PSScriptRoot\shard1.cfg"
+$mongod = (Get-ChildItem "C:\Program Files\MongoDB\Server" -Directory | Sort-Object Name | Select-Object -Last 1).FullName + "\bin\mongod.exe"
+New-Item -ItemType Directory -Force -Path C:\data\configsvr, C:\data\shard1, C:\data\shard3-secondary, C:\data\log | Out-Null
+foreach ($cfg in "configsvr", "shard3-secondary", "shard1") {
+    Write-Host "==> Khoi dong $cfg ..."
+    Start-Process $mongod -WindowStyle Minimized -ArgumentList "--config", "`"$PSScriptRoot\$cfg.cfg`""
+}
+Write-Host "==> Xong. Giu nguyen cac cua so mongod dang thu nho."

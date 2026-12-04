@@ -1,4 +1,6 @@
 """Pydantic models cho API."""
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -7,6 +9,8 @@ class UserCreate(BaseModel):
     password: str = Field(min_length=4, max_length=100)
     full_name: str = ""
     avatar_url: str = ""
+    # Vùng của người dùng = điều kiện phân mảnh: BAC -> rs1 (PC2), TRUNG -> rs2 (PC3), NAM -> rs3 (PC4)
+    region: Literal["BAC", "TRUNG", "NAM"] = "BAC"
 
 
 class LoginRequest(BaseModel):
